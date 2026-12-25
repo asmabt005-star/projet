@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FSEI Stock Manager</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    :root {
+      --fsei-navy: #0a3052;
+      --fsei-blue: #145388;
+      --fsei-bg: #f4f7fb;
+    }
+    html, body {
+      max-width: 100%;
+      overflow-x: hidden;
+      background: var(--fsei-bg);
+      color: #1e293b;
+    }
+    .brand-logos img {
+      height: 46px;
+      width: auto;
+      object-fit: contain;
+    }
+    .sidebar {
+      background: var(--fsei-navy);
+      color: #fff;
+      min-height: 100vh;
+    }
+    .sidebar a {
+      color: #dbeafe;
+      text-decoration: none;
+      padding: 0.55rem 0.85rem;
+      border-radius: 0.5rem;
+      display: block;
+      font-size: 0.92rem;
+    }
+    .sidebar a:hover, .sidebar a.active {
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+      font-weight: 600;
+    }
+    .panel-card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 0.75rem;
+      padding: 1.25rem;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+      margin-bottom: 1.25rem;
+      width: 100%;
+    }
+    .kpi-card {
+      background: #fff;
+      border-left: 4px solid var(--fsei-blue);
+      border-radius: 0.65rem;
+      padding: 1rem;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+    .kpi-value {
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: var(--fsei-navy);
+    }
+    .btn-fsei {
+      background: var(--fsei-navy);
+      color: #fff;
+      border: none;
+    }
+    .btn-fsei:hover {
+      background: var(--fsei-blue);
+      color: #fff;
+    }
+    .badge-status {
+      font-size: 0.78rem;
+      padding: 0.35em 0.65em;
+      border-radius: 999px;
+    }
+    aside.sidebar {
+      position: static !important;
+      margin-left: 0 !important;
+    }
+    main.workspace-main {
+      margin-left: 0 !important;
+      flex: 1 1 0;
+      min-width: 0;
+    }
+  </style>
+</head>
+<body>
+
+{% set stock_unique = magasins[0] if magasins and magasins|length > 0 else none %}
+
+{% macro field(name, label, type='text', value='', required=true) %}
+<div class="col-md-6 col-lg-4">
+  <label class="form-label fw-medium w-100">{{ label }}
+    <input class="form-control mt-1" name="{{ name }}" type="{{ type }}" value="{{ value }}"
+      {% if required %}required{% endif %}
+      {% if type=='number' and name!='prix' %}min="0" step="1"{% endif %}
+      {% if name=='prix' %}min="0" step="0.01"{% endif %}>
+  </label>
+</div>
+{% endmacro %}
+
+{% macro select(name, label, rows, id='id', text='nom') %}
+<div class="col-md-6 col-lg-4">
+  <label class="form-label fw-medium w-100">{{ label }}
+    <select class="form-select mt-1" name="{{ name }}" required>
+      <option value="">— Sélectionner —</option>
+      {% for r in rows %}
+      <option value="{{ r[id] }}">
+        {{ r[text] }}{% if r.ref is defined %} · {{ r.ref }}{% endif %}{% if r.inventaire is defined %} · {{ r.inventaire }}{% endif %}{% if r.beneficiaire is defined %} · {{ r.beneficiaire }}{% endif %}
+      </option>
+      {% endfor %}
+    </select>
+  </label>
+</div>
+{% endmacro %}
+
+{% macro fixed_magasin(label='Magasin') %}
+<div class="col-md-6 col-lg-4">
+  <label class="form-label fw-medium w-100">{{ label }}
+    <input class="form-control mt-1 bg-light" type="text"
+      value="Stock FSEI · STOCK-FSEI"
+      readonly>
+    <input type="hidden" name="magasin_id" value="{{ stock_unique.id if stock_unique else 1 }}">
+  </label>
+</div>
+{% endmacro %}
+
+{% macro hidden() %}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="cle" value="{{ cle }}">
+{% endmacro %}
+
+{% macro op_table(rows) %}
+<div class="mb-2 d-flex justify-content-end">
+  <input type="search" class="form-control form-control-sm w-auto table-filter" placeholder="Rechercher dans le tableau...">
+</div>
+<div class="table-responsive">
+  <table class="table table-hover align-middle mb-0 searchable-table">
+    <thead class="table-light">
+      <tr>
+        <th>Document</th>
+        <th>Date UTC</th>
+        <th>Article / inventaire</th>
+        <th>Magasin</th>
+        <th>Quantité</th>
+        <th>Variation</th>
+        <th>Bénéficiaire</th>
+        <th>PDF</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr id="op-{{ r.id }}">
+        <td><strong>{{ numero(r) }}</strong></td>
+        <td>{{ r.date_op[:10] }}</td>
+        <td>
+          {{ r.article }}
+          {% if r.inventaire %}<div class="text-muted small">{{ r.inventaire }}</div>{% endif %}
+        </td>
+        <td>{{ r.magasin }}</td>
+        <td>{{ r.qte }}</td>
+        <td class="{{ 'text-success fw-semibold' if r.delta>0 else 'text-danger fw-semibold' if r.delta<0 else 'text-muted' }}">
+          {{ '%+d'|format(r.delta) }}
+        </td>
+        <td>{{ r.beneficiaire or '—' }}</td>
+        <td>
+          <a class="btn btn-sm btn-outline-primary" href="/document/{{ r.id }}.pdf" target="_blank" rel="noopener">PDF</a>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8" class="text-center text-muted py-4">Aucune opération enregistrée.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endmacro %}
+
+{% macro alert_table(d) %}
+<div class="table-responsive">
+  <table class="table table-hover align-middle mb-0">
+    <thead class="table-light">
+      <tr>
+        <th>Type</th>
+        <th>Référence / équipement</th>
+        <th>Situation</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in d[0] %}
+      <tr>
+        <td><span class="badge badge-status {{ 'bg-danger' if s.qte==0 else 'bg-warning text-dark' }}">{{ 'Rupture' if s.qte==0 else 'Stock faible' }}</span></td>
+        <td>{{ s.article }} · {{ s.magasin }}</td>
+        <td>{{ s.qte }} / seuil {{ s.seuil }}</td>
+      </tr>
+      {% endfor %}
+      {% for f in d[1] %}
+      <tr>
+        <td><span class="badge badge-status bg-warning text-dark">Retard</span></td>
+        <td>{{ f.inventaire }} · {{ f.beneficiaire }}</td>
+        <td>Échéance {{ f.echeance }}</td>
+      </tr>
+      {% endfor %}
+      {% for e in d[2] %}
+      <tr>
+        <td><span class="badge badge-status bg-secondary">Indisponible</span></td>
+        <td>{{ e.inventaire }} · {{ e.article }}</td>
+        <td>{{ e.statut }}</td>
+      </tr>
+      {% endfor %}
+      {% if not d[0] and not d[1] and not d[2] %}
+      <tr><td colspan="3" class="text-center text-muted py-3">Aucune alerte active.</td></tr>
+      {% endif %}
+    </tbody>
+  </table>
+</div>
+{% endmacro %}
+
+{% if page=='login' %}
+<main class="container min-vh-100 d-flex align-items-center justify-content-center py-4">
+  <section class="panel-card" style="max-width: 440px; width: 100%;">
+    <div class="brand-logos d-flex justify-content-between align-items-center mb-3">
+      <img src="/static/uhbc.png" alt="Université">
+      <img src="/static/fsei.png" alt="FSEI">
+    </div>
+    <div class="text-muted small">Université Hassiba Benbouali de Chlef</div>
+    <h1 class="h4 fw-bold mt-1 mb-1">FSEI Stock Manager</h1>
+    <p class="text-muted small mb-3">Gestion des stocks et du patrimoine</p>
+    {% if flash %}<div role="status" class="alert alert-warning py-2 small">{{ flash }}</div>{% endif %}
+    <form method="post" class="row g-3">
+      {{ hidden() }}
+      <div class="col-12">
+        <label class="form-label fw-medium w-100">Identifiant
+          <input class="form-control mt-1" name="username" type="text" required>
+        </label>
+      </div>
+      <div class="col-12">
+        <label class="form-label fw-medium w-100">Mot de passe
+          <input class="form-control mt-1" name="password" type="password" required>
+        </label>
+      </div>
+      <div class="col-12 d-grid mt-3">
+        <button class="btn btn-fsei py-2">Se connecter</button>
+      </div>
+    </form>
+    <div class="text-muted small text-center mt-3">Projet encadré par M. TAHAR ABBES Mounir · Prototype 0.1</div>
+  </section>
+</main>
+
+{% else %}
+<div class="container-fluid p-0">
+  <div class="row g-0">
+    <aside class="col-md-3 col-lg-2 sidebar p-3 d-flex flex-column justify-content-between">
+      <div>
+        <div class="brand-logos d-flex align-items-center justify-content-around bg-white rounded p-2 mb-3">
+          <img src="/static/uhbc.png" alt="UHBC">
+          <img src="/static/fsei.png" alt="FSEI">
+        </div>
+        <div class="fw-bold fs-6">FSEI <span class="text-info">STOCK</span></div>
+        <div class="small text-light opacity-75 mb-3">GESTION DU PATRIMOINE</div>
+        <nav class="d-flex flex-column gap-1">
+          {% for key, label in nav.items() %}
+            {% if key not in ['comptes', 'audit'] or user.role=='admin' %}
+              <a href="/{{ key }}" class="{{ 'active' if page==key else '' }}">{{ label }}</a>
+            {% endif %}
+          {% endfor %}
+        </nav>
+      </div>
+      <div class="small text-light opacity-75 pt-4 border-top border-light border-opacity-25 mt-4">
+        UHBC · FSEI<br>2026–2027
+      </div>
+    </aside>
+
+    <main class="col-md-9 col-lg-10 workspace-main p-3 p-md-4">
+      <header class="panel-card d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+        <div>
+          <div class="small text-muted">Faculté des sciences exactes et informatique</div>
+          <h1 class="h4 fw-bold mb-0">{{ nav[page] }}</h1>
+        </div>
+        <div class="d-flex align-items-center gap-3">
+          <div class="text-end">
+            <div class="fw-semibold small">{{ user.username }}</div>
+            <span class="badge bg-primary-subtle text-primary-emphasis">{{ user.role }}</span>
+          </div>
+          <form method="post" action="/logout" class="m-0">
+            {{ hidden() }}
+            <button class="btn btn-outline-secondary btn-sm">Déconnexion</button>
+          </form>
+        </div>
+      </header>
+
+      {% if flash %}
+      <div class="alert alert-info py-2" role="status">{{ flash }}</div>
+      {% endif %}
+
+      {% if page=='dashboard' %}
+      <div class="row g-3 mb-3">
+        {% for name, value in [
+          ('Références', counts.articles),
+          ('Magasins', counts.magasins),
+          ('Unités disponibles', counts.qte),
+          ('Décharges actives', counts.affectations),
+          ('Entrées ce mois', counts.entrees),
+          ('Sorties ce mois', counts.sorties)
+        ] %}
+        <div class="col-sm-6 col-xl-4">
+          <div class="kpi-card">
+            <div class="text-muted small">{{ name }}</div>
+            <div class="kpi-value">{{ value }}</div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="row g-3 mb-2">
+        <div class="col-lg-6">
+          <section class="panel-card h-100">
+            <h2 class="h6 fw-bold mb-3">Aperçu mensuel (Entrées / Sorties)</h2>
+            <canvas id="stockChart" height="150"
+              data-entrees="{{ counts.entrees if counts is defined else 0 }}"
+              data-sorties="{{ counts.sorties if counts is defined else 0 }}"
+              data-affectations="{{ counts.affectations if counts is defined else 0 }}"></canvas>
+          </section>
+        </div>
+        <div class="col-lg-6">
+          <section class="panel-card h-100">
+            <h2 class="h6 fw-bold mb-3">Alertes actives</h2>
+            {{ alert_table(alert_data) }}
+          </section>
+        </div>
+      </div>
+
+      <section class="panel-card">
+        <h2 class="h6 fw-bold mb-3">Derniers mouvements</h2>
+        {{ op_table(operations) }}
+      </section>
+
+      {% elif page=='magasins' %}
+        {% if user.role in ['admin', 'magasinier'] %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-1">Magasin unique centralisé</h2>
+          <p class="text-muted small mb-3">Stock global unique de la faculté selon les consignes d'encadrement.</p>
+          <form method="post" class="row g-3 align-items-end">
+            {{ hidden() }}
+            <div class="col-md-6 col-lg-4">
+              <label class="form-label fw-medium w-100">Code
+                <input class="form-control mt-1 bg-light" name="code" type="text" value="STOCK-FSEI" readonly required>
+              </label>
+            </div>
+            <div class="col-md-6 col-lg-4">
+              <label class="form-label fw-medium w-100">Nom
+                <input class="form-control mt-1 bg-light" name="nom" type="text" value="Stock FSEI" readonly required>
+              </label>
+            </div>
+            <div class="col-md-6 col-lg-4">
+              <label class="form-label fw-medium w-100">Localisation
+                <input class="form-control mt-1 bg-light" name="localisation" type="text" value="FSEI - UHBC Chlef" readonly required>
+              </label>
+            </div>
+            <div class="col-12"><button class="btn btn-fsei">Enregistrer le stock unique</button></div>
+          </form>
+        </section>
+        {% endif %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Référentiel des magasins</h2>
+          <div class="table-responsive">
+            <table class="table table-hover mb-0">
+              <thead class="table-light"><tr><th>Code</th><th>Nom</th><th>Localisation</th></tr></thead>
+              <tbody>
+                {% for r in magasins %}
+                <tr><td>{{ r.code }}</td><td>{{ r.nom }}</td><td>{{ r.localisation }}</td></tr>
+                {% else %}
+                <tr><td colspan="3" class="text-center text-muted">Aucun magasin enregistré pour le moment.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+      {% elif page=='articles' %}
+        {% if user.role in ['admin', 'magasinier'] %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Nouvelle référence</h2>
+          <form method="post" class="row g-3 align-items-end">
+            {{ hidden() }}
+            {{ field('ref', 'Référence') }}
+            {{ field('nom', 'Désignation') }}
+            {{ field('categorie', 'Catégorie') }}
+            {{ field('unite', 'Unité', 'text', 'unité') }}
+            <div class="col-md-6 col-lg-4">
+              <label class="form-label fw-medium w-100">Type
+                <select class="form-select mt-1" name="type">
+                  <option value="consommable">Consommable</option>
+                  <option value="durable">Durable / inventorié</option>
+                </select>
+              </label>
+            </div>
+            <div class="col-12"><button class="btn btn-fsei">Ajouter l'article</button></div>
+          </form>
+        </section>
+        {% endif %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Catalogue</h2>
+          <div class="table-responsive">
+            <table class="table table-hover mb-0">
+              <thead class="table-light">
+                <tr><th>Référence</th><th>Désignation</th><th>Catégorie</th><th>Unité</th><th>Type</th></tr>
+              </thead>
+              <tbody>
+                {% for r in articles %}
+                <tr>
+                  <td>{{ r.ref }}</td>
+                  <td>{{ r.nom }}</td>
+                  <td>{{ r.categorie }}</td>
+                  <td>{{ r.unite }}</td>
+                  <td>{{ r.type }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="5" class="text-center text-muted">Aucun article.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+      {% elif page=='stocks' %}
+        {% if user.role in ['admin', 'magasinier'] %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Seuil d'alerte par article (Stock unique)</h2>
+          <form method="post" class="row g-3 align-items-end">
+            {{ hidden() }}
+            {{ fixed_magasin('Magasin') }}
+            {{ select('article_id', 'Article', articles) }}
+            {{ field('seuil', 'Seuil minimum', 'number', '5') }}
+            <div class="col-12"><button class="btn btn-fsei">Enregistrer</button></div>
+          </form>
+        </section>
+        {% endif %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Quantités distribuables</h2>
+          <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+              <thead class="table-light"><tr><th>Magasin</th><th>Référence</th><th>Article</th><th>Disponible</th><th>Seuil</th><th>État</th></tr></thead>
+              <tbody>
+                {% for r in stocks %}
+                <tr>
+                  <td>{{ r.magasin }}</td>
+                  <td>{{ r.ref }}</td>
+                  <td>{{ r.article }}</td>
+                  <td><strong>{{ r.qte }}</strong> {{ r.unite }}</td>
+                  <td>{{ r.seuil }}</td>
+                  <td>
+                    <span class="badge badge-status {{ 'bg-danger' if r.qte==0 else 'bg-warning text-dark' if r.qte<=r.seuil else 'bg-success' }}">
+                      {{ 'Rupture' if r.qte==0 else 'Faible' if r.qte<=r.seuil else 'Normal' }}
+                    </span>
+                  </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="text-center text-muted">Aucun stock.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+      {% elif page in labels %}
+        {% if user.role=='magasinier' %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-1">Nouvelle opération confirmée</h2>
+          <p class="text-muted small mb-3">La confirmation enregistre immédiatement le mouvement. Vérifiez les données et les autorisations avant de valider.</p>
+          <form method="post" class="row g-3 align-items-end">
+            {{ hidden() }}
+            {% if page in ['entree', 'sortie'] %}
+              {{ fixed_magasin('Magasin') }}
+              {{ select('article_id', 'Article', articles) }}
+              {{ field('qte', 'Quantité', 'number', '1') }}
+            {% endif %}
+            {% if page=='entree' %}
+              {{ field('justificatif', 'Fournisseur / facture / origine') }}
+              {{ field('prix', 'Prix unitaire (DA)', 'number', '0') }}
+              {{ field('inventaire', 'N° inventaire (durable uniquement)', 'text', '', false) }}
+              {{ field('serie', 'N° de série', 'text', '', false) }}
+            {% endif %}
+            {% if page=='decharge' %}
+              {{ select('equipement_id', 'Équipement disponible', equipements, text='article') }}
+              {{ field('echeance', 'Retour prévu (facultatif)', 'date', '', false) }}
+            {% endif %}
+            {% if page in ['sortie', 'decharge'] %}
+              {{ field('beneficiaire', 'Bénéficiaire / réceptionnaire') }}
+              {{ field('structure', 'Structure bénéficiaire') }}
+              {% if page=='sortie' %}
+                {{ field('justificatif', 'Référence de demande / autorisation') }}
+              {% else %}
+                {{ field('justificatif', 'Référence de sortie / autorisation', 'text', '', false) }}
+              {% endif %}
+            {% endif %}
+            {% if page=='reintegration' %}
+              {{ select('affectation_id', 'Décharge active', affectations, text='article') }}
+              {{ fixed_magasin('Magasin destinataire') }}
+              {{ field('justificatif', 'Motif de restitution', 'text', '', false) }}
+            {% endif %}
+            {% if page in ['entree', 'reintegration'] %}
+            <div class="col-md-6 col-lg-4">
+              <label class="form-label fw-medium w-100">État constaté
+                <select class="form-select mt-1" name="etat">
+                  <option value="bon">Bon état / distribuable</option>
+                  <option value="endommage">Endommagé / maintenance</option>
+                  <option value="hors_service">Hors service / isolé</option>
+                </select>
+              </label>
+            </div>
+            {% endif %}
+            <div class="col-12">
+              <label class="form-label fw-medium w-100">Observations
+                <textarea class="form-control mt-1" name="notes" maxlength="1000" rows="2"></textarea>
+              </label>
+            </div>
+            <div class="col-12">
+              <button class="btn btn-fsei">Confirmer et générer le PDF</button>
+            </div>
+          </form>
+        </section>
+        {% endif %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Historique — {{ labels[page] }}</h2>
+          {{ op_table(operations) }}
+        </section>
+
+      {% elif page=='equipements' %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Équipements inventoriés</h2>
+          <div class="table-responsive">
+            <table class="table table-hover mb-0">
+              <thead class="table-light"><tr><th>Inventaire</th><th>Article</th><th>Série</th><th>Magasin</th><th>État</th><th>Statut</th></tr></thead>
+              <tbody>
+                {% for e in equipements %}
+                <tr><td>{{ e.inventaire }}</td><td>{{ e.article }}</td><td>{{ e.serie }}</td><td>{{ e.magasin }}</td><td>{{ e.etat }}</td><td>{{ e.statut }}</td></tr>
+                {% else %}
+                <tr><td colspan="6" class="text-center text-muted">Aucun équipement.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Affectations actives</h2>
+          <div class="table-responsive">
+            <table class="table table-hover mb-0">
+              <thead class="table-light"><tr><th>Inventaire</th><th>Bénéficiaire</th><th>Structure</th><th>Échéance</th></tr></thead>
+              <tbody>
+                {% for f in affectations %}
+                <tr><td>{{ f.inventaire }}</td><td>{{ f.beneficiaire }}</td><td>{{ f.structure }}</td><td>{{ f.echeance or '—' }}</td></tr>
+                {% else %}
+                <tr><td colspan="4" class="text-center text-muted">Aucune affectation active.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+      {% elif page=='alertes' %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Alertes calculées en temps réel</h2>
+          {{ alert_table(alert_data) }}
+        </section>
+
+      {% elif page=='journal' %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Journal des mouvements validés</h2>
+          {{ op_table(operations) }}
+        </section>
+
+      {% elif page=='comptes' %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Créer un compte</h2>
+          <form method="post" class="row g-3 align-items-end">
+            {{ hidden() }}
+            {{ field('username', 'Identifiant') }}
+            {{ field('password', 'Mot de passe (12 caractères minimum)', 'password') }}
+            <div class="col-md-6 col-lg-4">
+              <label class="form-label fw-medium w-100">Rôle
+                <select class="form-select mt-1" name="role">
+                  <option value="consultation">Consultation</option>
+                  <option value="magasinier">Magasinier</option>
+                  <option value="admin">Administrateur</option>
+                </select>
+              </label>
+            </div>
+            <div class="col-12"><button class="btn btn-fsei">Créer le compte</button></div>
+          </form>
+        </section>
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Utilisateurs</h2>
+          <div class="table-responsive">
+            <table class="table table-hover mb-0">
+              <thead class="table-light"><tr><th>Identifiant</th><th>Rôle</th></tr></thead>
+              <tbody>
+                {% for u in comptes %}
+                <tr><td>{{ u.username }}</td><td>{{ u.role }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+      {% elif page=='audit' %}
+        <section class="panel-card">
+          <h2 class="h6 fw-bold mb-3">Journal d'audit</h2>
+          <div class="table-responsive">
+            <table class="table table-hover mb-0">
+              <thead class="table-light"><tr><th>Date UTC</th><th>Utilisateur</th><th>Action</th><th>Détail</th></tr></thead>
+              <tbody>
+                {% for r in audit %}
+                <tr><td>{{ r.date_op }}</td><td>{{ r.username }}</td><td>{{ r.action }}</td><td>{{ r.detail }}</td></tr>
+                {% else %}
+                <tr><td colspan="4" class="text-center text-muted">Aucune action.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      {% endif %}
+
+      <footer class="text-muted small text-center pt-3">
+        FSEI Stock Manager · Projet encadré par M. TAHAR ABBES Mounir · Version prototype 0.1
+      </footer>
+    </main>
+  </div>
+</div>
+{% endif %}
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+  document.querySelectorAll('.table-filter').forEach((input) => {
+    input.addEventListener('input', () => {
+      const q = input.value.toLowerCase().trim();
+      const table = input.closest('.panel-card')?.querySelector('.searchable-table');
+      if (!table) return;
+      table.querySelectorAll('tbody tr').forEach((tr) => {
+        tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    });
+  });
+
+  const canvas = document.getElementById('stockChart');
+  if (canvas) {
+    const entrees = Number(canvas.dataset.entrees || 0);
+    const sorties = Number(canvas.dataset.sorties || 0);
+    const affectations = Number(canvas.dataset.affectations || 0);
+    new Chart(canvas, {
+      type: 'bar',
+      data: {
+        labels: ['Entrées (mois)', 'Sorties (mois)', 'Décharges actives'],
+        datasets: [{
+          label: 'Volume actuel',
+          data: [entrees, sorties, affectations],
+          backgroundColor: ['#0a3052', '#d97706', '#0284c7'],
+          borderRadius: 6
+        }]
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { display: false } },
+        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+      }
+    });
+  }
+</script>
+</body>
+</html>
